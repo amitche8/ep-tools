@@ -28,7 +28,10 @@ class EuclidInterface:
         objects["BUILDINGSURFACE:DETAILED"].extend(
             self._surfaces_to_idf(zone_name=zone_name, surfaces=surfaces)
         )
-        objects.update(self._loads_to_idf(zone_name=zone_name, internal_loads=internal_loads))
+        for object_type, rows in self._loads_to_idf(
+            zone_name=zone_name, internal_loads=internal_loads
+        ).items():
+            objects[object_type].extend(rows)
         return dict(objects)
 
     def idf_objects_to_euclid_zone(
@@ -66,6 +69,11 @@ class EuclidInterface:
         for object_type in ("BUILDINGSURFACE:DETAILED", "PEOPLE", "LIGHTS", "ELECTRICEQUIPMENT"):
             for obj in self.idf.idfobjects.get(object_type, []):
                 as_dict = dict(obj) if isinstance(obj, dict) else vars(obj)
+                zone_field = (
+                    "Zone_Name" if object_type == "BUILDINGSURFACE:DETAILED" else "Zone_or_ZoneList_Name"
+                )
+                if as_dict.get(zone_field) != zone_name:
+                    continue
                 objects[object_type].append(as_dict)
         return self.idf_objects_to_euclid_zone(zone_name=zone_name, objects=dict(objects))
 
@@ -134,12 +142,18 @@ class EuclidInterface:
     def _idf_surface_to_euclid(surface: dict[str, Any]) -> dict[str, Any]:
         grouped: dict[int, dict[str, Any]] = defaultdict(dict)
         for key, value in surface.items():
-            if not key.startswith("Vertex_"):
+            normalized_key = str(key)
+            if not normalized_key.lower().startswith("vertex_"):
                 continue
-            _, idx, axis = key.split("_", 2)
-            grouped[int(idx)][axis] = value
+            parts = normalized_key.split("_", 2)
+            if len(parts) != 3:
+                continue
+            _, idx, axis = parts
+            if not idx.isdigit():
+                continue
+            grouped[int(idx)][axis.lower()] = value
         vertices = [
-            (item.get("Xcoordinate"), item.get("Ycoordinate"), item.get("Zcoordinate"))
+            (item.get("xcoordinate"), item.get("ycoordinate"), item.get("zcoordinate"))
             for _, item in sorted(grouped.items())
         ]
         return {
@@ -158,17 +172,17 @@ class EuclidInterface:
                 value = people.get("People_per_Zone_Floor_Area")
                 if value is not None:
                     loads["people_per_area"] = float(value)
-                break
+                    break
         for lights in objects.get("LIGHTS", []):
             if lights.get("Zone_or_ZoneList_Name") == zone_name:
                 value = lights.get("Watts_per_Zone_Floor_Area")
                 if value is not None:
                     loads["lighting_w_per_m2"] = float(value)
-                break
+                    break
         for equipment in objects.get("ELECTRICEQUIPMENT", []):
             if equipment.get("Zone_or_ZoneList_Name") == zone_name:
                 value = equipment.get("Watts_per_Zone_Floor_Area")
                 if value is not None:
                     loads["equipment_w_per_m2"] = float(value)
-                break
+                    break
         return loads
